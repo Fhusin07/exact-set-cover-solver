@@ -132,7 +132,7 @@ def solve_one(U, masks):
     besty = y[:]
     bestmx = max(sv)
     done = False
-    for eta, iters in ((0.4, 50), (0.2, 50), (0.1, 50), (0.05, 50)):
+    for eta, iters in ((0.4, 55), (0.2, 50), (0.1, 40), (0.05, 30), (0.025, 25)):
         if done:
             break
         frac = 1.0 - exp(-eta)
@@ -165,21 +165,21 @@ def solve_one(U, masks):
 
     # Chunk tables: weight of any mask in five 8-bit lookups.
     tabs = []
-    for c in range(5):
-        base = 8 * c
-        tab = [0] * 256
-        for x in range(1, 256):
-            l = x & -x
-            idx = base + l.bit_length() - 1
-            tab[x] = tab[x ^ l] + (wint[idx] if idx < U else 0)
+    for c in range(4):
+        base = 10 * c
+        tab = [0]
+        for b in range(10):
+            idx = base + b
+            w = wint[idx] if idx < U else 0
+            tab += [t + w for t in tab]
         tabs.append(tab)
-    T0, T1, T2, T3, T4 = tabs
+    T0, T1, T2, T3 = tabs
 
     memo = {}
 
     def dfs(unc, slots, W, elem_masks=elem_masks, order_bits=order_bits,
             memo=memo, maxsize=maxsize, SCALE=SCALE,
-            T0=T0, T1=T1, T2=T2, T3=T3, T4=T4):
+            T0=T0, T1=T1, T2=T2, T3=T3):
         if not unc:
             return True
         if W > slots * SCALE:
@@ -197,6 +197,25 @@ def solve_one(U, masks):
                 if unc & ~m == 0:
                     return True
             return False
+        if slots == 2:
+            for m in elem_masks[e]:
+                gm = m & unc
+                rem = unc ^ gm
+                if not rem:
+                    return True
+                if rem.bit_count() > maxsize:
+                    continue
+                cw = W - (T0[gm & 1023] + T1[(gm >> 10) & 1023] +
+                          T2[(gm >> 20) & 1023] + T3[gm >> 30])
+                if cw > SCALE:
+                    continue
+                for bit2, e2 in order_bits:
+                    if rem & bit2:
+                        break
+                for m2 in elem_masks[e2]:
+                    if rem & ~m2 == 0:
+                        return True
+            return False
         f = memo.get(unc)
         if f is not None and f >= slots:
             return False
@@ -204,12 +223,17 @@ def solve_one(U, masks):
         lst = []
         for m in elem_masks[e]:
             gm = m & unc
-            cw = W - (T0[gm & 255] + T1[(gm >> 8) & 255] +
-                      T2[(gm >> 16) & 255] + T3[(gm >> 24) & 255] +
-                      T4[gm >> 32])
+            cw = W - (T0[gm & 1023] + T1[(gm >> 10) & 1023] +
+                      T2[(gm >> 20) & 1023] + T3[gm >> 30])
             if cw <= lim:
                 lst.append((cw, gm, m))
         lst.sort()
+        if slots == 3:
+            for cw, gm, m in lst:
+                if dfs(unc & ~m, 2, cw):
+                    return True
+            memo[unc] = slots
+            return False
         filt = []
         for cw, gm, m in lst:
             for cw2, gm2, m2 in filt:
@@ -227,6 +251,9 @@ def solve_one(U, masks):
         if dfs(full, k, Wroot):
             return k
     return ub
+
+
+BITS = [1 << e for e in range(256)]
 
 
 def solve_bytes(data):
@@ -247,7 +274,7 @@ def solve_bytes(data):
             i += 1
             mask = 0
             for _ in range(k):
-                mask |= 1 << nums[i]
+                mask |= BITS[nums[i]]
                 i += 1
             masks.append(mask)
         out.append(str(solve_one(U, masks)))
